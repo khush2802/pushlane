@@ -5,6 +5,7 @@ import {
   pollForToken,
   getUser,
   listRepos,
+  createOrUpdateWebhook,
 } from "../src/services/github.service.js";
 import { fakeFetch, recordingSleep } from "./helpers.js";
 
@@ -186,4 +187,53 @@ test("listRepos makes one request when there is no Link header", async () => {
 
   assert.equal(fetchFn.calls.length, 1);
   assert.equal(repos.length, 1);
+});
+
+const hookArgs = {
+  token: "gho_test123",
+  repo: "khush2802/my-blog",
+  url: "https://abc.ngrok-free.app/webhook",
+  secret: "s".repeat(64),
+};
+
+test("createOrUpdateWebhook creates a hook when none matches the URL", async () => {
+  const fetchFn = fakeFetch([
+    { body: [{ id: 1, config: { url: "https://other-tool.example/hook" } }] },
+    { status: 201, body: { id: 42 } },
+  ]);
+
+  const result = await createOrUpdateWebhook({ ...hookArgs, fetchFn });
+
+  const { url, options } = fetchFn.calls[1];
+  const sent = JSON.parse(options.body);
+  assert.equal(url, "https://api.github.com/repos/khush2802/my-blog/hooks");
+  assert.equal(options.method, "POST");
+  assert.equal(sent.name, "web");
+  assert.deepEqual(sent.events, ["push"]);
+  assert.equal(sent.config.secret, hookArgs.secret);
+  assert.deepEqual(result, { id: 42, action: "created" });
+});
+
+test("createOrUpdateWebhook updates the existing hook instead of duplicating", async () => {
+  const fetchFn = fakeFetch([
+    { body: [{ id: 7, config: { url: hookArgs.url } }] },
+    { body: { id: 7 } },
+  ]);
+
+  const result = await createOrUpdateWebhook({ ...hookArgs, fetchFn });
+
+  const { url, options } = fetchFn.calls[1];
+  assert.equal(url, "https://api.github.com/repos/khush2802/my-blog/hooks/7");
+  assert.equal(options.method, "PATCH");
+  assert.equal(JSON.parse(options.body).name, undefined);
+  assert.deepEqual(result, { id: 7, action: "updated" });
+});
+
+test("createOrUpdateWebhook explains a 404 as missing admin access", async () => {
+  const fetchFn = fakeFetch([{ status: 404, body: { message: "Not Found" } }]);
+
+  await assert.rejects(
+    createOrUpdateWebhook({ ...hookArgs, fetchFn }),
+    /admin/,
+  );
 });

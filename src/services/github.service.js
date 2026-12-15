@@ -145,9 +145,7 @@ export async function listRepos({ token, fetchFn = fetch }) {
       throw new Error("GitHub rejected the token. Run pushlane login again.");
     }
     if (!res.ok) {
-      throw new Error(
-        `GitHub returned HTTP ${res.status} while listing repos`,
-      );
+      throw new Error(`GitHub returned HTTP ${res.status} while listing repos`);
     }
 
     const page = await res.json();
@@ -164,4 +162,61 @@ export async function listRepos({ token, fetchFn = fetch }) {
   }
 
   return repos;
+}
+export async function createOrUpdateWebhook({
+  token,
+  repo,
+  url,
+  secret,
+  fetchFn = fetch,
+}) {
+  const hooksUrl = `${API_URL}/repos/${repo}/hooks`;
+
+  const listRes = await fetchFn(`${hooksUrl}?per_page=100`, {
+    headers: githubHeaders(token),
+  });
+
+  if (listRes.status === 404) {
+    throw new Error(
+      `Can't manage webhooks on ${repo}. Check the repo name and that you're an admin of it.`,
+    );
+  }
+  if (!listRes.ok) {
+    throw new Error(
+      `GitHub returned HTTP ${listRes.status} while listing webhooks`,
+    );
+  }
+
+  const hooks = await listRes.json();
+  const existing = hooks.find((h) => h.config?.url === url);
+
+  const settings = {
+    active: true,
+    events: ["push"],
+    config: { url, content_type: "json", secret, insecure_ssl: "0" },
+  };
+
+  const res = await fetchFn(
+    existing ? `${hooksUrl}/${existing.id}` : hooksUrl,
+    {
+      method: existing ? "PATCH" : "POST",
+      headers: { ...githubHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify(existing ? settings : { name: "web", ...settings }),
+    },
+  );
+
+  if (res.status === 422) {
+    const err = await res.json();
+    throw new Error(
+      `GitHub rejected the webhook: ${err.errors?.[0]?.message || err.message}`,
+    );
+  }
+  if (!res.ok) {
+    throw new Error(
+      `GitHub returned HTTP ${res.status} while saving the webhook`,
+    );
+  }
+
+  const hook = await res.json();
+  return { id: hook.id, action: existing ? "updated" : "created" };
 }

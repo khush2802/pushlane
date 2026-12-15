@@ -25,7 +25,7 @@ afterEach(() => {
 
 const goodConfig = {
   repo: "khush2802/my-blog",
-  host: "1.2.3.4",
+  publicUrl: "http://1.2.3.4:3000",
   port: 3000,
   route: "/webhook",
   preset: "node",
@@ -37,7 +37,11 @@ test("loadConfig returns null when there is no config yet", () => {
 
 test("saveConfig then loadConfig gives the same data back", () => {
   saveConfig(goodConfig);
-  assert.deepEqual(loadConfig(), { ...goodConfig, alerts: "none" });
+  assert.deepEqual(loadConfig(), {
+    ...goodConfig,
+    alerts: "none",
+    branch: "main",
+  });
 });
 
 test("a bad port is rejected and nothing is saved", () => {
@@ -68,4 +72,20 @@ test("mask hides secrets properly", () => {
   assert.equal(mask(undefined), "(not set)");
   assert.equal(mask("short"), "********");
   assert.equal(mask("gho_abcdefghijklmnop"), "gho_********");
+});
+
+
+test("a public URL with a path or trailing slash is rejected", () => {
+  assert.throws(() =>
+    saveConfig({ ...goodConfig, publicUrl: "https://abc.ngrok-free.app/" }),
+  );
+  assert.throws(() =>
+    saveConfig({
+      ...goodConfig,
+      publicUrl: "https://abc.ngrok-free.app/webhook",
+    }),
+  );
+  assert.throws(() =>
+    saveConfig({ ...goodConfig, publicUrl: "abc.ngrok-free.app" }),
+  );
 });

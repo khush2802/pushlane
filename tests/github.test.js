@@ -4,6 +4,7 @@ import {
   requestDeviceCode,
   pollForToken,
   getUser,
+  listRepos,
 } from "../src/services/github.service.js";
 import { fakeFetch, recordingSleep } from "./helpers.js";
 
@@ -141,4 +142,48 @@ test("getUser throws a clear error for a bad token", async () => {
     getUser({ token: "gho_bad", fetchFn }),
     /rejected the token/,
   );
+});
+
+const repo = (name, admin = true) => ({
+  full_name: `khush2802/${name}`,
+  private: false,
+  default_branch: "main",
+  permissions: { admin },
+});
+
+test("listRepos follows the Link header across pages", async () => {
+  const fetchFn = fakeFetch([
+    {
+      body: [repo("my-blog"), repo("pushlane")],
+      headers: {
+        link: '<https://api.github.com/user/repos?per_page=100&page=2>; rel="next", <https://api.github.com/user/repos?per_page=100&page=2>; rel="last"',
+      },
+    },
+    { body: [repo("someone-elses", false)] },
+  ]);
+
+  const repos = await listRepos({ token: "gho_test123", fetchFn });
+
+  assert.equal(fetchFn.calls.length, 2);
+  assert.equal(
+    fetchFn.calls[1].url,
+    "https://api.github.com/user/repos?per_page=100&page=2",
+  );
+  assert.deepEqual(
+    repos.map((r) => [r.fullName, r.canAdmin]),
+    [
+      ["khush2802/my-blog", true],
+      ["khush2802/pushlane", true],
+      ["khush2802/someone-elses", false],
+    ],
+  );
+});
+
+test("listRepos makes one request when there is no Link header", async () => {
+  const fetchFn = fakeFetch([{ body: [repo("my-blog")] }]);
+
+  const repos = await listRepos({ token: "gho_test123", fetchFn });
+
+  assert.equal(fetchFn.calls.length, 1);
+  assert.equal(repos.length, 1);
 });

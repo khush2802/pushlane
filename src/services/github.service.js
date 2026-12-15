@@ -5,6 +5,15 @@ const API_URL = "https://api.github.com";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function githubHeaders(token) {
+  return {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "pushlane",
+  };
+}
+
 export async function requestDeviceCode({ clientId, scope, fetchFn = fetch }) {
   const res = await fetchFn(DEVICE_CODE_URL, {
     method: "POST",
@@ -93,12 +102,7 @@ export async function pollForToken({
 
 export async function getUser({ token, fetchFn = fetch }) {
   const res = await fetchFn(`${API_URL}/user`, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "pushlane",
-    },
+    headers: githubHeaders(token),
   });
 
   if (res.status === 401) {
@@ -119,4 +123,45 @@ export async function getUser({ token, fetchFn = fetch }) {
     .filter(Boolean);
 
   return { login: user.login, scopes };
+}
+
+function nextPageUrl(linkHeader) {
+  if (!linkHeader) return null;
+  for (const part of linkHeader.split(",")) {
+    const match = part.match(/<([^>]+)>;\s*rel="next"/);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+export async function listRepos({ token, fetchFn = fetch }) {
+  const repos = [];
+  let url = `${API_URL}/user/repos?per_page=100&sort=updated`;
+
+  while (url) {
+    const res = await fetchFn(url, { headers: githubHeaders(token) });
+
+    if (res.status === 401) {
+      throw new Error("GitHub rejected the token. Run pushlane login again.");
+    }
+    if (!res.ok) {
+      throw new Error(
+        `GitHub returned HTTP ${res.status} while listing repos`,
+      );
+    }
+
+    const page = await res.json();
+    for (const r of page) {
+      repos.push({
+        fullName: r.full_name,
+        private: r.private,
+        defaultBranch: r.default_branch,
+        canAdmin: Boolean(r.permissions?.admin),
+      });
+    }
+
+    url = nextPageUrl(res.headers.get("link"));
+  }
+
+  return repos;
 }
